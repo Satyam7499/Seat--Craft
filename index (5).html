@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SeatCraft</title><style>
+body{font-family:system-ui,sans-serif;margin:0;background:#f6f5f1;color:#1b2a4a}
+header{background:#fff;border-bottom:2px solid #e2e5ee;padding:12px 24px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;font-weight:700;font-size:22px}
+nav button{width:36px;height:36px;padding:0;border-radius:50%;border:0;background:#e9ecf4}nav button.on{background:#4338ca;color:#fff}
+main{padding:24px;max-width:1150px;margin:auto}h1{margin:4px 0 16px}
+button,input,.file{font:inherit;padding:8px 18px;border:1px solid #4338ca;border-radius:24px;background:#fff;color:#1b2a4a;cursor:pointer}
+.go{background:#4338ca;color:#fff}.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0}
+.pill{background:#ffe1db;border-radius:24px;padding:8px 18px;font-weight:700}.big{font-size:56px;font-weight:700;color:#ff6f61}
+.wrap{overflow-x:auto}.grid{display:grid;grid-template-columns:repeat(8,minmax(72px,1fr));gap:8px}
+.seat{height:56px;padding:2px;font-size:12px;font-weight:700;border:0;border-radius:10px;white-space:pre-line}
+.Maths{background:#dce4ff}.Physics{background:#e4f5ec}.Chem{background:#fff1d6}.CS{background:#ede6ff}.Eng{background:#ddf1f7}
+.t1{background:#c9ced9}.t2{background:#1b2a4a;color:#fff}.t3{box-shadow:inset 0 0 0 4px #7fd6bd}
+.bad{outline:3px solid #ff6f61}.sel{outline:4px solid #4338ca}
+.board{background:#1b2a4a;color:#fff;text-align:center;border-radius:10px;padding:6px;margin-bottom:8px}
+table{width:100%;background:#fff;border-collapse:collapse}td,th{border-bottom:1px solid #e2e5ee;padding:8px;text-align:left}
+section{display:none}section.on{display:block}
+@media print{header,.no{display:none}body{background:#fff}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+</style></head><body>
+<header>SeatCraft<nav id="nav"></nav></header><main>
+<section><h1>Load roster</h1><div class="bar"><button id="sample" class="go">Preset 115 students</button><label class="file">Upload CSV <input type="file" id="csv" accept=".csv" hidden></label><span class="pill" id="count"></span></div><div class="bar" id="chips"></div><div class="wrap"><table id="roster"></table></div></section>
+<section><h1>Room editor</h1><div class="bar tabs"></div><div class="bar" id="tools"></div><div class="map"></div><p>No student sits on a broken bench or pillar.</p></section>
+<section><h1>Seating plan</h1><div class="bar tabs"></div><div class="bar"><button id="auto" class="go">Auto assign</button><button class="fix">Fix / improve</button><span>Total penalty</span><span class="big total"></span></div><div class="map"></div></section>
+<section><h1>Penalty breakdown</h1><table id="break"></table><p>Lower is better.</p></section>
+<section><h1>Swap seats</h1><div class="bar tabs"></div><div class="bar"><button id="swapbtn" class="go">Swap seats</button><b id="change">Select two benches.</b></div><div class="map"></div></section>
+<section><h1>Late change</h1><div class="bar tabs"></div><p>Click a bench to break it, or add a late student.</p><div class="bar"><input id="lr" type="number" placeholder="Roll"><input id="ln" placeholder="Name"><input id="ls" placeholder="Subject"><label><input type="checkbox" id="la"> accessible</label><button id="add">Add late student</button><button class="fix go">Fix / improve</button></div><p><span class="pill" id="unseated"></span></p><div class="map"></div></section>
+<section><h1>Print seating chart</h1><div class="bar tabs no"></div><h2 id="title"></h2><div class="map"></div><p>Grey: broken. Navy: pillar. Green border: accessible.</p><div class="bar no"><button id="print" class="go">Print room</button><button id="export">Export CSV</button></div></section>
+<section><h1>Roll number lookup</h1><div class="bar"><input id="find" type="number" placeholder="Enter roll number"><button id="go" class="go">Find</button></div><p class="big" id="found"></p><div class="map"></div></section>
+</main><script>
+const R=6,C=8,SUBS=['Maths','Physics','Chem','CS','Eng'];
+let W={unseated:50,access:20,subSide:10,subFB:8,rollSide:6,rollFB:5};
+const LABEL={unseated:'Unseated student',access:'Accessible seat missed',subSide:'Same subject, side by side',subFB:'Same subject, front and back',rollSide:'Consecutive rolls, side by side',rollFB:'Consecutive rolls, front and back'};
+let students=[],sel=[],page=0,room=0,tool=1,found=null,rooms=[];
+function setRooms(list){rooms=list.map(r=>{const type=Array(R*C).fill(0);r.special.forEach(([y,x,t])=>type[y*C+x]=t);return {name:r.name,type,seat:Array(R*C).fill(null)}})}
+const $=id=>document.getElementById(id);
+const usable=()=>rooms.flatMap(m=>m.type.map((t,i)=>({m,i,t}))).filter(b=>b.t==0||b.t==3);
+const unseated=()=>{const s=new Set(rooms.flatMap(m=>m.seat));return students.filter(x=>!s.has(x))};
+function score(mark){
+  const n={unseated:unseated().length,access:0,subSide:0,subFB:0,rollSide:0,rollFB:0};
+  for(const m of rooms)m.seat.forEach((a,i)=>{
+    if(!a)return;
+    if(a.acc&&m.type[i]!=3)n.access++;
+    for(const [j,d] of [[i%C<C-1?i+1:-1,'Side'],[i+C<R*C?i+C:-1,'FB']]){
+      const b=m.seat[j];if(!b)continue;
+      const sub=a.sub==b.sub,roll=Math.abs(a.roll-b.roll)==1;
+      if(sub)n['sub'+d]++;
+      if(roll)n['roll'+d]++;
+      if(mark&&sub){mark.add(m.name+':'+i);mark.add(m.name+':'+j)}
+    }
+  });
+  return {n,total:Object.keys(W).reduce((s,k)=>s+n[k]*W[k],0)};
+}
+function swap(a,b){const x=a.m.seat[a.i];a.m.seat[a.i]=b.m.seat[b.i];b.m.seat[b.i]=x}
+// keepEqual is used for a fresh plan; a late change only accepts real improvements
+function improve(keepEqual){
+  const u=usable();if(u.length<2)return;
+  let best=score().total;
+  for(let k=0;k<20000&&best>0;k++){
+    const a=u[Math.random()*u.length|0],b=u[Math.random()*u.length|0];
+    if(a===b)continue;
+    swap(a,b);const s=score().total;
+    if(s<best||(keepEqual&&s==best))best=s;else swap(a,b);
+  }
+}
+function place(list){
+  const free=usable().filter(b=>!b.m.seat[b.i]);
+  const shuffled=[...list].sort(()=>Math.random()-.5).sort((a,b)=>b.acc-a.acc);
+  for(const s of shuffled){
+    if(!free.length)break;
+    let i=s.acc?free.findIndex(b=>b.t==3):-1;
+    if(i<0){const plain=free.filter(b=>b.t!=3);const pool=plain.length?plain:free;i=free.indexOf(pool[Math.random()*pool.length|0])}
+    const b=free.splice(i,1)[0];b.m.seat[b.i]=s;
+  }
+}
+const all=s=>[...document.querySelectorAll(s)];
+function btn(text,cls,fn){const b=document.createElement('button');b.textContent=text;b.className=cls;b.onclick=fn;return b}
+function grid(mark){
+  const m=rooms[room],d=document.createElement('div');d.className='wrap';
+  d.innerHTML='<div class="board">Board</div><div class="grid"></div>';
+  m.type.forEach((t,i)=>{
+    const s=page==1?null:m.seat[i];
+    const hit=page==7?s&&s.roll==found:sel.some(x=>x.m==m&&x.i==i);
+    const text=t==1?'Broken':t==2?'Pillar':s?String(s.roll).padStart(3,'0')+'\n'+s.sub:t==3?'Accessible':'';
+    const b=btn(text,'seat t'+t+(s?' '+s.sub:'')+((page==2||page==4)&&mark.has(m.name+':'+i)?' bad':'')+(hit?' sel':''),()=>click(m,i));
+    if(s)b.title=s.name;
+    d.querySelector('.grid').append(b);
+  });
+  return d;
+}
+function render(){
+  const mark=new Set(),{n,total}=score(mark),u=unseated();
+  all('section').forEach((s,i)=>s.className=i==page?'on':'');
+  $('nav').replaceChildren(...all('section').map((s,i)=>btn(i+1,i==page?'on':'',()=>{page=i;sel=[];render()})));
+  all('.tabs').forEach(t=>t.replaceChildren(...rooms.map((m,i)=>btn('Room '+m.name,i==room?'go':'',()=>{room=i;sel=[];render()}))));
+  $('tools').replaceChildren(...['Normal','Broken','Pillar','Accessible'].map((x,i)=>btn(x,i==tool?'go':'',()=>{tool=i;render()})));
+  all('.total').forEach(e=>e.textContent=total);
+  $('count').textContent=students.length+' loaded';
+  $('chips').replaceChildren(...[...new Set(students.map(s=>s.sub))].map(x=>{const e=document.createElement('span');e.textContent=x;e.className='pill '+x;return e}));
+  const esc=v=>String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+  $('roster').innerHTML='<tr><th>Roll number<th>Name<th>Subject<th>Accessible seat needed</tr>'+students.map(s=>`<tr><td>${s.roll}<td>${esc(s.name)}<td>${esc(s.sub)}<td>${s.acc?'Yes':'No'}</tr>`).join('');
+  $('break').innerHTML='<tr><th>Rule<th>Points<th>Count<th>Subtotal</tr>'+Object.keys(LABEL).map(k=>`<tr><td>${LABEL[k]}<td>${W[k]}<td>${n[k]}<td>${n[k]*W[k]}</tr>`).join('')+`<tr><th>Total<th><th><th>${total}</tr>`;
+  $('unseated').textContent='Unseated list: '+(u.length?u.map(s=>s.roll).join(', '):'none');
+  $('title').textContent='Room '+rooms[room].name+' chart';
+  all('section .map')[[1,2,4,5,6,7].indexOf(page)]?.replaceChildren(grid(mark));
+}
+function click(m,i){
+  if(page==1){m.type[i]=tool;if(tool==1||tool==2)m.seat[i]=null}
+  else if(page==5){m.type[i]=1;m.seat[i]=null}
+  else if(page==4&&m.type[i]!=1&&m.type[i]!=2){if(sel.length>1)sel=[];sel.push({m,i});$('change').textContent=sel.length+' selected'}
+  render();
+}
+function load(list){students=list;rooms.forEach(m=>m.seat.fill(null));sel=[];render()}
+$('swapbtn').onclick=()=>{
+  if(sel.length<2)return alert('Select two benches first.');
+  const a=score().total;swap(sel[0],sel[1]);const b=score().total;
+  $('change').textContent=`Score ${a} to ${b}: ${b<a?'better':b>a?'worse':'no change'}`;sel=[];render();
+};
+$('sample').onclick=()=>{const subs=['Maths','Physics','Chem','CS','Eng'];
+  load(Array.from({length:115},(_,i)=>({roll:i+1,name:'Student '+(i+1),sub:subs[Math.random()*5|0],acc:i==4||i==40})))};
+$('csv').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  const rows=(await f.text()).trim().split(/\r?\n/).slice(1).map(l=>l.split(',').map(x=>x.trim()));
+  const list=rows.map(([roll,name,sub,acc])=>({roll:+roll,name,sub,acc:/^y/i.test(acc||'')}));
+  if(!list.length||list.some(s=>!s.roll||!s.sub))return alert('Each row needs a roll number and a subject.');
+  if(new Set(list.map(s=>s.roll)).size<list.length)return alert('The CSV has a repeated roll number.');
+  load(list);
+};
+$('auto').onclick=()=>{rooms.forEach(m=>m.seat.fill(null));place(students);improve(true);render()};
+all('.fix').forEach(b=>b.onclick=()=>{place(unseated());improve(false);render()});
+$('add').onclick=()=>{
+  const roll=+$('lr').value,sub=$('ls').value.trim();
+  if(!roll||!sub)return alert('Enter a roll number and a subject.');
+  if(students.some(s=>s.roll==roll))return alert('That roll number already exists.');
+  const known=students.find(s=>s.sub.toLowerCase()==sub.toLowerCase());
+  students.push({roll,name:$('ln').value.trim(),sub:known?known.sub:sub,acc:$('la').checked});render();
+};
+$('print').onclick=()=>print();
+$('export').onclick=()=>{
+  const q=v=>'"'+String(v).replace(/"/g,'""')+'"';
+  let out='room,row,bench,roll,name,subject\n';
+  for(const m of rooms)m.seat.forEach((s,i)=>{if(s)out+=[m.name,(i/C|0)+1,i%C+1,s.roll,q(s.name),q(s.sub)].join(',')+'\n'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([out],{type:'text/csv'}));a.download='seating-plan.csv';a.click();
+};
+$('go').onclick=()=>{
+  found=+$('find').value;let text='Not seated';
+  rooms.forEach((m,k)=>m.seat.forEach((s,i)=>{if(s&&s.roll==found){room=k;text=`Room ${m.name}, Row ${(i/C|0)+1}, Bench ${i%C+1}`}}));
+  $('found').textContent=text;render();
+};
+const json=f=>fetch(f).then(r=>r.ok?r.json():null).catch(()=>null);
+const DEF=[{name:'101',special:[[0,0,3],[3,7,3],[1,5,1],[4,1,1],[2,3,2],[5,6,2]]},{name:'102',special:[]},{name:'103',special:[]}];
+setRooms(DEF);render();
+Promise.all([json('rooms.json'),json('rules.json')]).then(([r,w])=>{if(r&&!students.length)setRooms(r);if(w)W=w;render()});
+</script></body></html>
